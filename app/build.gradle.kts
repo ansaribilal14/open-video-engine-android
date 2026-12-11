@@ -17,7 +17,9 @@ android {
         versionName = "0.2.0"
         ndk {
             // v0.1.0 build target (docs/ENGINE_INTEGRATION_AUDIT.md §13.3)
-            abiFilters += listOf("arm64-v8a")
+            // arm64-v8a is what phones use; x86_64 is here because an arm64-only APK
+            // refuses to install on Chromebooks and every x86 Android device.
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
 
