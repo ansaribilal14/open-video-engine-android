@@ -31,7 +31,10 @@ jobs:
 
   bridge-host:
     name: bridge host build + real-operation e2e (deterministic mpeg4 fixture)
-    runs-on: ubuntu-latest
+    # Pinned: ffmpeg-sys-next generates layout assertions against the host glibc, and
+    # the ubuntu-latest image moved to a glibc whose _IO_FILE size no longer matches
+    # them (E0080: 1_usize - 216_usize overflow). 22.04 keeps the bindings valid.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
