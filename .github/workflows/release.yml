@@ -110,6 +110,11 @@ jobs:
             echo "::error::APK has no verifiable signing certificate — refusing to publish"
             exit 1
           }
+          # Pin the signer: a valid certificate is not enough, it has to be OUR certificate.
+          WANT="$(echo "01:3D:69:E3:1B:13:00:85:B9:20:30:D4:08:6B:7C:AA:25:6D:7C:07:19:F6:A7:D9:7F:10:C6:55:5A:FB:36:50" | tr -d ':' | tr 'A-Z' 'a-z')"
+          GOT="$(sed -n 's/.*certificate SHA-256 digest: //p' /tmp/certs.txt | head -1 | tr -d ':' | tr 'A-Z' 'a-z')"
+          echo "want $WANT"; echo "got  $GOT"
+          [ "$WANT" = "$GOT" ] || { echo "::error::release APK is not signed with the OVE Studio release key"; exit 1; }
           echo "OVE_SIGNER_SHA256=$(sed -n 's/.*certificate SHA-256 digest: //p' /tmp/certs.txt | head -1)" >> "$GITHUB_ENV"
 
       - name: Checksums + metadata
@@ -144,3 +149,53 @@ jobs:
             - APK is **signed** (release keystore held in CI secrets, never committed)
             - Requires Android 8.0+ (minSdk 26), arm64-v8a device
             - Verify with SHA256SUMS.txt (sha256sum -c); signer fingerprint in build-metadata.yml
+
+  emulator:
+    name: Install and open the release APK
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the published APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p released
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" -p '*.apk' --clobber -D released
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install, launch and screenshot
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          disable-animations: true
+          emulator-boot-timeout: 1800
+          script: |
+            set -e
+            adb wait-for-device
+            mkdir -p shots
+            # Each line runs in its own shell, so resolve and install in one line.
+            adb install -r "$(find released -name '*.apk' | head -1)"
+            adb logcat -c || true
+            adb shell am start -W -n app.ove.studio/.MainActivity || adb shell monkey -p app.ove.studio -c android.intent.category.LAUNCHER 1
+            sleep 15
+            adb exec-out screencap -p > shots/ove-home.png
+            adb shell pidof app.ove.studio || { echo "NOT RUNNING"; adb logcat -d | tail -60; exit 1; }
+            if adb logcat -d | grep -q "FATAL EXCEPTION"; then adb logcat -d | tail -80; exit 1; fi
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ove-screenshots
+          path: shots/
+          if-no-files-found: warn
